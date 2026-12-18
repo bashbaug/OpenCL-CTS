@@ -18,34 +18,46 @@
 
 extern int test_read_image_set_1D(cl_device_id device, cl_context context,
                                   cl_command_queue queue,
-                                  cl_image_format *format, cl_mem_flags flags);
+                                  cl_image_format *format, cl_mem_flags flags,
+                                  const image_test_context_t &ctx);
 extern int test_read_image_set_2D(cl_device_id device, cl_context context,
                                   cl_command_queue queue,
-                                  cl_image_format *format, cl_mem_flags flags);
+                                  cl_image_format *format, cl_mem_flags flags,
+                                  const image_test_context_t &ctx);
 extern int test_read_image_set_3D(cl_device_id device, cl_context context,
                                   cl_command_queue queue,
-                                  cl_image_format *format, cl_mem_flags flags);
+                                  cl_image_format *format, cl_mem_flags flags,
+                                  const image_test_context_t &ctx);
 extern int test_read_image_set_1D_array(cl_device_id device, cl_context context,
                                         cl_command_queue queue,
                                         cl_image_format *format,
-                                        cl_mem_flags flags);
+                                        cl_mem_flags flags,
+                                        const image_test_context_t &ctx);
 extern int test_read_image_set_2D_array(cl_device_id device, cl_context context,
                                         cl_command_queue queue,
                                         cl_image_format *format,
-                                        cl_mem_flags flags);
+                                        cl_mem_flags flags,
+                                        const image_test_context_t &ctx);
 extern int test_read_image_set_1D_buffer(cl_device_id device,
                                          cl_context context,
                                          cl_command_queue queue,
                                          cl_image_format *format,
-                                         cl_mem_flags flags);
+                                         cl_mem_flags flags,
+                                         const image_test_context_t &ctx);
 
-int test_image_type( cl_device_id device, cl_context context, cl_command_queue queue, cl_mem_object_type imageType, cl_mem_flags flags )
+int test_image_type(cl_device_id device, cl_context context,
+                    cl_command_queue queue, cl_mem_object_type imageType,
+                    cl_mem_flags flags, cl_channel_type channel_type,
+                    const image_test_context_t &ctx)
 {
-  log_info( "Running %s %s %s-only tests...\n", gTestMipmaps?"mipmapped":"",convert_image_type_to_string(imageType), flags == CL_MEM_READ_ONLY ? "read" : "write" );
+    log_info("Running %s %s %s-only tests...\n",
+             ctx.testMipmaps ? "mipmapped" : "",
+             convert_image_type_to_string(imageType),
+             flags == CL_MEM_READ_ONLY ? "read" : "write");
 
-    int ret = 0;
+    int ret = TEST_SKIPPED_ITSELF;
 
-    if (gTestMipmaps)
+    if (ctx.testMipmaps)
     {
         if (0 == is_extension_available(device, "cl_khr_mipmap_image"))
         {
@@ -54,7 +66,7 @@ int test_image_type( cl_device_id device, cl_context context, cl_command_queue q
                      "cl_khr_mipmap_image.\nSkipping mipmapped image test. \n");
             log_info(
                 "-----------------------------------------------------\n\n");
-            return 0;
+            return TEST_SKIPPED_ITSELF;
         }
     }
 
@@ -63,7 +75,13 @@ int test_image_type( cl_device_id device, cl_context context, cl_command_queue q
     if (get_format_list(context, imageType, formatList, flags)) return -1;
 
     std::vector<bool> filterFlags(formatList.size(), false);
-    filter_formats(formatList, filterFlags, nullptr);
+    if (filter_formats(formatList, filterFlags, nullptr, channel_type,
+                       ctx.channelOrderToUse)
+        == 0)
+    {
+        log_info("No matching formats supported\n");
+        return TEST_SKIPPED_ITSELF;
+    }
 
     // Run the format list
     for (unsigned int i = 0; i < formatList.size(); i++)
@@ -83,32 +101,32 @@ int test_image_type( cl_device_id device, cl_context context, cl_command_queue q
         switch (imageType)
         {
             case CL_MEM_OBJECT_IMAGE1D:
-                test_return = test_read_image_set_1D(device, context, queue,
-                                                     &formatList[i], flags);
+                test_return = test_read_image_set_1D(
+                    device, context, queue, &formatList[i], flags, ctx);
                 break;
             case CL_MEM_OBJECT_IMAGE2D:
-                test_return = test_read_image_set_2D(device, context, queue,
-                                                     &formatList[i], flags);
+                test_return = test_read_image_set_2D(
+                    device, context, queue, &formatList[i], flags, ctx);
                 break;
             case CL_MEM_OBJECT_IMAGE3D:
-                test_return = test_read_image_set_3D(device, context, queue,
-                                                     &formatList[i], flags);
+                test_return = test_read_image_set_3D(
+                    device, context, queue, &formatList[i], flags, ctx);
                 break;
             case CL_MEM_OBJECT_IMAGE1D_ARRAY:
                 test_return = test_read_image_set_1D_array(
-                    device, context, queue, &formatList[i], flags);
+                    device, context, queue, &formatList[i], flags, ctx);
                 break;
             case CL_MEM_OBJECT_IMAGE2D_ARRAY:
                 test_return = test_read_image_set_2D_array(
-                    device, context, queue, &formatList[i], flags);
+                    device, context, queue, &formatList[i], flags, ctx);
                 break;
             case CL_MEM_OBJECT_IMAGE1D_BUFFER:
                 test_return = test_read_image_set_1D_buffer(
-                    device, context, queue, &formatList[i], flags);
+                    device, context, queue, &formatList[i], flags, ctx);
                 break;
         }
 
-        if (test_return)
+        if (test_return && test_return != TEST_SKIPPED_ITSELF)
         {
             gFailCount++;
             log_error("FAILED: ");
@@ -116,22 +134,21 @@ int test_image_type( cl_device_id device, cl_context context, cl_command_queue q
             log_info("\n");
         }
 
-        ret += test_return;
+        ret = combine_test_results(ret, test_return);
     }
 
     return ret;
 }
 
-int test_image_set( cl_device_id device, cl_context context, cl_command_queue queue, cl_mem_object_type imageType )
+int test_image_set(cl_device_id device, cl_context context,
+                   cl_command_queue queue, cl_mem_object_type imageType,
+                   cl_channel_type channel_type,
+                   const image_test_context_t &ctx)
 {
-    int ret = 0;
+    int read_ret = test_image_type(device, context, queue, imageType,
+                                   CL_MEM_READ_ONLY, channel_type, ctx);
+    int write_ret = test_image_type(device, context, queue, imageType,
+                                    CL_MEM_WRITE_ONLY, channel_type, ctx);
 
-    ret += test_image_type( device, context, queue, imageType, CL_MEM_READ_ONLY );
-    ret += test_image_type( device, context, queue, imageType, CL_MEM_WRITE_ONLY );
-
-    return ret;
+    return combine_test_results(read_ret, write_ret);
 }
-
-
-
-

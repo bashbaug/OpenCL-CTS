@@ -27,6 +27,14 @@ else()
 endif()
 
 set(spirv_sources
+    access_chain_array.spvasm32
+    access_chain_array.spvasm64
+    access_chain_inbounds_array.spvasm32
+    access_chain_inbounds_array.spvasm64
+    access_chain_inbounds_vector.spvasm32
+    access_chain_inbounds_vector.spvasm64
+    access_chain_vector.spvasm32
+    access_chain_vector.spvasm64
     assume.spvasm32
     assume.spvasm64
     atomic_dec_global.spvasm32
@@ -253,6 +261,8 @@ set(spirv_sources
     fsub_float4.spvasm64
     fsub_half.spvasm32
     fsub_half.spvasm64
+    function_control_OptNone.spvasm32
+    function_control_OptNone.spvasm64
     label_simple.spvasm32
     label_simple.spvasm64
     lifetime_simple.spvasm32
@@ -315,6 +325,12 @@ set(spirv_sources
     op_not_long.spvasm64
     op_not_short.spvasm32
     op_not_short.spvasm64
+    op_spec_constant_compile_link_main.spvasm32
+    op_spec_constant_compile_link_main.spvasm64
+    op_spec_constant_compile_link_obj.spvasm32
+    op_spec_constant_compile_link_obj.spvasm64
+    op_spec_constant_compile_twice.spvasm32
+    op_spec_constant_compile_twice.spvasm64
     op_spec_constant_double_simple.spvasm32
     op_spec_constant_double_simple.spvasm64
     op_spec_constant_false_simple.spvasm32
@@ -341,6 +357,22 @@ set(spirv_sources
     phi_3.spvasm64
     phi_4.spvasm32
     phi_4.spvasm64
+    printf_operands_scalar_fp32.spvasm32
+    printf_operands_scalar_fp32.spvasm64
+    printf_operands_scalar_fp64.spvasm32
+    printf_operands_scalar_fp64.spvasm64
+    printf_operands_scalar_int32.spvasm32
+    printf_operands_scalar_int32.spvasm64
+    printf_operands_scalar_int64.spvasm32
+    printf_operands_scalar_int64.spvasm64
+    ptr_access_chain_array.spvasm32
+    ptr_access_chain_array.spvasm64
+    ptr_access_chain_inbounds_array.spvasm32
+    ptr_access_chain_inbounds_array.spvasm64
+    ptr_access_chain_inbounds_vector.spvasm32
+    ptr_access_chain_inbounds_vector.spvasm64
+    ptr_access_chain_vector.spvasm32
+    ptr_access_chain_vector.spvasm64
     select_if_dont_flatten.spvasm32
     select_if_dont_flatten.spvasm64
     select_if_flatten.spvasm32
@@ -409,6 +441,10 @@ set(spirv_sources
     spv1.4/usersemantic_memberdecoratestring.spvasm64
     spv1.5/basic.spvasm32
     spv1.5/basic.spvasm64
+    spv1.5/non_uniform_broadcast_dynamic_index.spvasm32
+    spv1.5/non_uniform_broadcast_dynamic_index.spvasm64
+    spv1.5/ptr_bitcast.spvasm32
+    spv1.5/ptr_bitcast.spvasm64
     spv1.6/basic.spvasm32
     spv1.6/basic.spvasm64
     spv1.6/image_operand_nontemporal.spvasm32

@@ -1,0 +1,221 @@
+name: Tests
+on: [push, pull_request]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  DRIVERS: "pocl rusticl clvk"
+  POCL_VERSION: v7.2
+  POCL_LLVM_VERSION: 22
+  POCL_TRANSLATOR_BRANCH: llvm_release_220
+  RUSTICL_VERSION: mesa-26.2.2
+  RUSTICL_LLVM_VERSION: 22
+  RUSTICL_TRANSLATOR_BRANCH: llvm_release_220
+  RUSTICL_LIBCLC_VERSION: 22.1.8.3
+  CLVK_VERSION: 4e82a06274786c957b15153e88a57f03f9dd9aaa
+  CLVK_CLSPV_VERSION: 386295400d012b8cc4697d4e83190e67ab87d168
+  CLVK_MESA_VERSION: mesa-26.2.2
+  CLVK_MESA_LLVM_VERSION: 22
+  VULKAN_SDK_VERSION: 1.4.309.0
+
+jobs:
+  check-triggers:
+    name: Check Test Triggers
+    runs-on: ubuntu-24.04
+    outputs:
+      run_tests: ${{ steps.parse_triggers.outputs.run_tests }}
+      drivers: ${{ steps.parse_triggers.outputs.drivers }}
+      trigger_text: ${{ steps.parse_triggers.outputs.trigger_text }}
+    steps:
+      - name: Parse triggers
+        id: parse_triggers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            DRIVERS_ARRAY=()
+            for d in $DRIVERS; do
+              DRIVERS_ARRAY+=("\"$d\"")
+            done
+            JSON="[$(IFS=,; echo "${DRIVERS_ARRAY[*]}")]"
+            echo "drivers=$JSON" >> $GITHUB_OUTPUT
+            echo "run_tests=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          MESSAGES=$(gh api -X GET /repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/commits --jq '.[].commit.message')
+          PR_BODY=$(gh api -X GET /repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }} --jq '.body')
+          TEXT=$(printf '%s\n%s' "$MESSAGES" "$PR_BODY")
+
+          ACTIVE_DRIVERS=()
+          for d in $DRIVERS; do
+            CMDS=$(echo "$TEXT" | grep -oP "^\[run-tests?(?:-${d})?:\s*\K[^\]]+" || true)
+            if [ -n "$CMDS" ]; then
+              ACTIVE_DRIVERS+=("\"$d\"")
+            fi
+          done
+
+          if [ ${#ACTIVE_DRIVERS[@]} -gt 0 ]; then
+            JSON="[$(IFS=,; echo "${ACTIVE_DRIVERS[*]}")]"
+            echo "Active drivers: $JSON"
+            echo "drivers=$JSON" >> $GITHUB_OUTPUT
+            echo "run_tests=true" >> $GITHUB_OUTPUT
+            echo "trigger_text<<EOF" >> $GITHUB_OUTPUT
+            echo "$TEXT" >> $GITHUB_OUTPUT
+            echo "EOF" >> $GITHUB_OUTPUT
+          else
+            echo "No '[run-test: ...]' triggers found."
+            echo "drivers=[]" >> $GITHUB_OUTPUT
+            echo "run_tests=false" >> $GITHUB_OUTPUT
+          fi
+
+  build-and-cache:
+    name: Build and Cache (${{ matrix.driver }})
+    runs-on: ubuntu-24.04
+    needs: check-triggers
+    if: |
+      always() &&
+      (
+        github.event_name == 'push' ||
+        (needs.check-triggers.result == 'success' && needs.check-triggers.outputs.run_tests == 'true')
+      )
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: ${{ fromJSON(needs.check-triggers.outputs.drivers) }}
+    steps:
+      - name: Checkout Actions
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+
+      - name: Setup PoCL
+        if: matrix.driver == 'pocl'
+        uses: ./.github/actions/setup-pocl
+        with:
+          runtime: false
+
+      - name: Setup Rusticl
+        if: matrix.driver == 'rusticl'
+        uses: ./.github/actions/setup-rusticl
+        with:
+          runtime: false
+
+      - name: Setup clvk
+        if: matrix.driver == 'clvk'
+        uses: ./.github/actions/setup-clvk
+        with:
+          runtime: false
+
+  run:
+    name: Run Tests (${{ matrix.driver }})
+    runs-on: ubuntu-24.04
+    needs: [check-triggers, build-and-cache]
+    if: needs.check-triggers.outputs.run_tests == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: ${{ fromJSON(needs.check-triggers.outputs.drivers) }}
+    steps:
+      - name: Checkout OpenCL CTS
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Prepare test commands and base cache key
+        id: base
+        env:
+          DRIVER: ${{ matrix.driver }}
+          TRIGGER_TEXT: ${{ needs.check-triggers.outputs.trigger_text }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          COMMANDS_FILE: ${{ runner.temp }}/test_commands.txt
+        run: |
+          printf '%s\n' "$TRIGGER_TEXT" \
+            | grep -oP "^\[run-tests?(?:-${DRIVER})?:\s*\K[^\]]+" \
+            | sed 's/\r$//;s/^[[:space:]]*//;s/[[:space:]]*$//' \
+            | awk 'NF' \
+            | sort -u > "$COMMANDS_FILE"
+          cat "$COMMANDS_FILE"
+
+          if git rev-parse --verify --quiet HEAD^2 >/dev/null 2>&1; then
+            RESOLVED_BASE=$(git rev-parse HEAD^1)
+          else
+            RESOLVED_BASE="$BASE_SHA"
+          fi
+          CACHE_KEY=$( { printf '%s\n' "$RESOLVED_BASE"; cat "$COMMANDS_FILE"; } | sha256sum | awk '{print $1}' )
+          echo "sha=$RESOLVED_BASE" >> "$GITHUB_OUTPUT"
+          echo "cache_key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Cache base test results
+        id: base-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/base-results-cache
+          key: cts-baseline-v1-${{ matrix.driver }}-${{ steps.base.outputs.cache_key }}-${{ hashFiles('.github/**', 'ci/**') }}
+
+      - name: Prepare base worktree
+        if: steps.base-cache.outputs.cache-hit != 'true'
+        env:
+          RESOLVED_BASE: ${{ steps.base.outputs.sha }}
+          BASE_SRC_DIR: ${{ runner.temp }}/base-src
+        run: |
+          if ! git cat-file -e "${RESOLVED_BASE}^{commit}" 2>/dev/null; then
+            git fetch --depth=1 origin "$RESOLVED_BASE"
+          fi
+          git worktree add --detach "$BASE_SRC_DIR" "$RESOLVED_BASE"
+
+      - name: Setup PoCL
+        if: matrix.driver == 'pocl'
+        uses: ./.github/actions/setup-pocl
+
+      - name: Setup Rusticl
+        if: matrix.driver == 'rusticl'
+        uses: ./.github/actions/setup-rusticl
+
+      - name: Setup clvk
+        if: matrix.driver == 'clvk'
+        uses: ./.github/actions/setup-clvk
+
+      - name: Build OpenCL-CTS (PR)
+        uses: ./.github/actions/build-cts
+        with:
+          source-dir: .
+          build-dir: ${{ runner.temp }}/build-head
+          install-dir: ${{ runner.temp }}/install-head
+          setup-deps: 'true'
+          sccache-basedirs: ${{ github.workspace }}:${{ runner.temp }}/base-src:${{ runner.temp }}/build-head:${{ runner.temp }}/build-base
+
+      - name: Build OpenCL-CTS (Base)
+        if: steps.base-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/build-cts
+        with:
+          source-dir: ${{ runner.temp }}/base-src
+          build-dir: ${{ runner.temp }}/build-base
+          install-dir: ${{ runner.temp }}/install-base
+          setup-deps: 'false'
+
+      - name: Run and Compare OpenCL-CTS
+        uses: ./.github/actions/run-cts
+        with:
+          driver: ${{ matrix.driver }}
+          commands-file: ${{ runner.temp }}/test_commands.txt
+          head-install-dir: ${{ runner.temp }}/install-head
+          base-install-dir: ${{ runner.temp }}/install-base
+          base-cache-file: ${{ runner.temp }}/base-results-cache/baseline.json
+          pr-number: ${{ github.event.pull_request.number }}
+          base-sha: ${{ steps.base.outputs.sha }}
+          head-sha: ${{ github.event.pull_request.head.sha }}
+          report-path: ${{ runner.temp }}/report-${{ matrix.driver }}.json
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cts-test-report-${{ matrix.driver }}
+          path: ${{ runner.temp }}/report-${{ matrix.driver }}.json
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 14

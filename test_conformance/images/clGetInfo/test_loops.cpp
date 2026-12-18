@@ -16,28 +16,50 @@
 #include "../testBase.h"
 #include "../common.h"
 
-extern int test_get_image_info_1D( cl_device_id device, cl_context context, cl_image_format *format, cl_mem_flags flags );
-extern int test_get_image_info_2D( cl_device_id device, cl_context context, cl_image_format *format, cl_mem_flags flags );
-extern int test_get_image_info_3D( cl_device_id device, cl_context context, cl_image_format *format, cl_mem_flags flags );
-extern int test_get_image_info_1D_array( cl_device_id device, cl_context context, cl_image_format *format, cl_mem_flags flags );
-extern int test_get_image_info_2D_array( cl_device_id device, cl_context context, cl_image_format *format, cl_mem_flags flags );
+extern int test_get_image_info_1D(cl_device_id device, cl_context context,
+                                  cl_image_format* format, cl_mem_flags flags,
+                                  const image_test_context_t& ctx);
+extern int test_get_image_info_2D(cl_device_id device, cl_context context,
+                                  cl_image_format* format, cl_mem_flags flags,
+                                  const image_test_context_t& ctx);
+extern int test_get_image_info_3D(cl_device_id device, cl_context context,
+                                  cl_image_format* format, cl_mem_flags flags,
+                                  const image_test_context_t& ctx);
+extern int test_get_image_info_1D_array(cl_device_id device, cl_context context,
+                                        cl_image_format* format,
+                                        cl_mem_flags flags,
+                                        const image_test_context_t& ctx);
+extern int test_get_image_info_2D_array(cl_device_id device, cl_context context,
+                                        cl_image_format* format,
+                                        cl_mem_flags flags,
+                                        const image_test_context_t& ctx);
 extern int test_get_image_info_1D_buffer(cl_device_id device,
                                          cl_context context,
-                                         cl_image_format *format,
-                                         cl_mem_flags flags);
+                                         cl_image_format* format,
+                                         cl_mem_flags flags,
+                                         const image_test_context_t& ctx);
 
-int test_image_type( cl_device_id device, cl_context context, cl_mem_object_type image_type, cl_mem_flags flags )
+int test_image_type(cl_device_id device, cl_context context,
+                    cl_mem_object_type image_type, cl_mem_flags flags,
+                    cl_channel_type channel_type,
+                    const image_test_context_t& ctx)
 {
     log_info( "Running %s %s-only tests...\n", convert_image_type_to_string(image_type), flags == CL_MEM_READ_ONLY ? "read" : "write" );
 
-    int ret = 0;
+    int ret = TEST_SKIPPED_ITSELF;
 
     // Grab the list of supported image formats for integer reads
     std::vector<cl_image_format> formatList;
     if (get_format_list(context, image_type, formatList, flags)) return -1;
 
     std::vector<bool> filterFlags(formatList.size(), false);
-    filter_formats(formatList, filterFlags, nullptr);
+    if (filter_formats(formatList, filterFlags, nullptr, channel_type,
+                       ctx.channelOrderToUse)
+        == 0)
+    {
+        log_info("No matching formats supported\n");
+        return TEST_SKIPPED_ITSELF;
+    }
 
     // Run the format list
     for (unsigned int i = 0; i < formatList.size(); i++)
@@ -56,49 +78,53 @@ int test_image_type( cl_device_id device, cl_context context, cl_mem_object_type
 
         switch (image_type) {
           case CL_MEM_OBJECT_IMAGE1D:
-            test_return = test_get_image_info_1D( device, context, &formatList[ i ], flags );
-            break;
+              test_return = test_get_image_info_1D(device, context,
+                                                   &formatList[i], flags, ctx);
+              break;
           case CL_MEM_OBJECT_IMAGE2D:
-            test_return = test_get_image_info_2D( device, context,&formatList[ i ], flags );
-            break;
+              test_return = test_get_image_info_2D(device, context,
+                                                   &formatList[i], flags, ctx);
+              break;
           case CL_MEM_OBJECT_IMAGE3D:
-            test_return = test_get_image_info_3D( device, context, &formatList[ i ], flags );
-            break;
+              test_return = test_get_image_info_3D(device, context,
+                                                   &formatList[i], flags, ctx);
+              break;
           case CL_MEM_OBJECT_IMAGE1D_ARRAY:
-            test_return = test_get_image_info_1D_array( device, context, &formatList[ i ], flags );
-            break;
+              test_return = test_get_image_info_1D_array(
+                  device, context, &formatList[i], flags, ctx);
+              break;
           case CL_MEM_OBJECT_IMAGE2D_ARRAY:
-            test_return = test_get_image_info_2D_array( device, context, &formatList[ i ], flags );
-            break;
+              test_return = test_get_image_info_2D_array(
+                  device, context, &formatList[i], flags, ctx);
+              break;
           case CL_MEM_OBJECT_IMAGE1D_BUFFER:
               test_return = test_get_image_info_1D_buffer(
-                  device, context, &formatList[i], flags);
+                  device, context, &formatList[i], flags, ctx);
               break;
         }
 
-        if (test_return) {
+        if (test_return && test_return != TEST_SKIPPED_ITSELF)
+        {
             gFailCount++;
             log_error( "FAILED: " );
             print_header( &formatList[ i ], true );
             log_info( "\n" );
         }
 
-        ret += test_return;
+        ret = combine_test_results(ret, test_return);
     }
 
     return ret;
 }
 
-int test_image_set( cl_device_id device, cl_context context, cl_mem_object_type image_type )
+int test_image_set(cl_device_id device, cl_context context,
+                   cl_mem_object_type image_type, cl_channel_type channel_type,
+                   const image_test_context_t& ctx)
 {
-    int ret = 0;
+    int read_ret = test_image_type(device, context, image_type,
+                                   CL_MEM_READ_ONLY, channel_type, ctx);
+    int write_ret = test_image_type(device, context, image_type,
+                                    CL_MEM_WRITE_ONLY, channel_type, ctx);
 
-    ret += test_image_type( device, context, image_type, CL_MEM_READ_ONLY );
-    ret += test_image_type( device, context, image_type, CL_MEM_WRITE_ONLY );
-
-    return ret;
+    return combine_test_results(read_ret, write_ret);
 }
-
-
-
-
